@@ -69,6 +69,84 @@ async function runWithRetry<T>(
   throw lastError;
 }
 
+function getErrorStatus(err: unknown): number | undefined {
+  const status =
+    (err as { status?: number; code?: number })?.status ??
+    (err as { status?: number; code?: number })?.code;
+  return typeof status === 'number' ? status : undefined;
+}
+
+function isThinkingConfigError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    msg.includes('thinking') &&
+    (msg.includes('not supported') ||
+      msg.includes('invalid') ||
+      msg.includes('unknown') ||
+      msg.includes('unsupported') ||
+      getErrorStatus(err) === 400)
+  );
+}
+
+function isUnavailableOrRateLimitError(err: unknown): boolean {
+  const status = getErrorStatus(err);
+  if (status === 503 || status === 429) return true;
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(503|429)\b|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(msg);
+}
+
+async function generateWithStoryboardModels(
+  ai: GoogleGenAI,
+  prompt: string,
+  baseConfig: {
+    responseMimeType: string;
+    responseSchema: Record<string, unknown>;
+  },
+  maxTotalMs = 40_000
+) {
+  const startedAt = Date.now();
+
+  const callModel = async (model: string, includeThinking: boolean) => {
+    const remainingMs = maxTotalMs - (Date.now() - startedAt);
+    if (remainingMs <= 0) {
+      throw new Error('Request timed out before completing.');
+    }
+    return ai.models.generateContent({
+      model,
+      contents: prompt,
+      config: {
+        ...baseConfig,
+        abortSignal: AbortSignal.timeout(remainingMs),
+        ...(includeThinking
+          ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } }
+          : {}),
+      },
+    });
+  };
+
+  const callWithThinkingFallback = async (model: string) => {
+    try {
+      return await callModel(model, true);
+    } catch (err) {
+      if (isThinkingConfigError(err) && Date.now() - startedAt < maxTotalMs) {
+        return await callModel(model, false);
+      }
+      throw err;
+    }
+  };
+
+  try {
+    return await callWithThinkingFallback('gemini-3.7-flash');
+  } catch (err) {
+    const elapsedMs = Date.now() - startedAt;
+    if (isUnavailableOrRateLimitError(err) && elapsedMs + 1000 < maxTotalMs) {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      return await callWithThinkingFallback('gemini-3.6-flash');
+    }
+    throw err;
+  }
+}
+
 const BEAT_TIMES = [
   { beatNumber: 1, label: 'Hook', startSec: 0, endSec: 7 },
   { beatNumber: 2, label: 'Problem', startSec: 7, endSec: 15 },
@@ -330,27 +408,19 @@ STRICT RULES:
 5. Use only the character names listed above as "speaker".
 6. No real celebrities, copyrighted movie characters, or brand logos. Keep it clean and relatable.`;
 
-    const response = await runWithRetry((abortSignal) =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          abortSignal,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              beats: {
-                type: Type.ARRAY,
-                items: BEAT_SCHEMA,
-              },
-            },
-            required: ['beats'],
+    const response = await generateWithStoryboardModels(ai, prompt, {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          beats: {
+            type: Type.ARRAY,
+            items: BEAT_SCHEMA,
           },
         },
-      })
-    );
+        required: ['beats'],
+      },
+    });
 
     const parsed = JSON.parse((response.text ?? '{}').trim());
     if (!Array.isArray(parsed.beats) || parsed.beats.length !== 4) {
@@ -461,18 +531,10 @@ REQUIREMENTS:
 3. Keep the English word count of this beat around ${targetBeatWords} words so the total film stays between 60 and 70 words.
 4. Include the target expressions verbatim in the dialogue lines.`;
 
-    const response = await runWithRetry((abortSignal) =>
-      ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          abortSignal,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: BEAT_SCHEMA,
-        },
-      })
-    );
+    const response = await generateWithStoryboardModels(ai, prompt, {
+      responseMimeType: 'application/json',
+      responseSchema: BEAT_SCHEMA,
+    });
 
     const b = JSON.parse((response.text ?? '{}').trim());
     const lines = Array.isArray(b.lines) ? b.lines : [];

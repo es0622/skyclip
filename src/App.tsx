@@ -19,6 +19,7 @@ import type {
   SynthesizedLineAudio,
 } from './types/skyclip';
 import { measureWavDurationSec } from './utils/expressionUtils';
+import { parseJsonResponse } from './utils/apiResponse';
 
 const STEPS: Array<{ id: ScreenStep; label: string }> = [
   { id: 'input', label: '1. Expressions' },
@@ -105,7 +106,11 @@ export default function App() {
           characters: sceneConfig.characters,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        audioBase64: string;
+        mimeType?: string;
+        error?: string;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Could not synthesize voiceover.');
       }
@@ -249,7 +254,10 @@ export default function App() {
           sceneConfig,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        beats: StoryboardBeat[];
+        error?: string;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Could not generate storyboard.');
       }
@@ -281,7 +289,10 @@ export default function App() {
           sceneConfig,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        beat: StoryboardBeat;
+        error?: string;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Could not regenerate beat.');
       }
@@ -322,7 +333,16 @@ export default function App() {
             characters: sceneConfig.characters,
           }),
         });
-        const data = await res.json();
+        const data = await parseJsonResponse<{
+          lines: Array<{
+            lineId: string;
+            speaker: string;
+            text: string;
+            audioBase64: string;
+            mimeType: string;
+          }>;
+          error?: string;
+        }>(res);
         if (!res.ok) {
           throw new Error(data.error || 'Voice synthesis failed.');
         }

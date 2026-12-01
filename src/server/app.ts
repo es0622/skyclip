@@ -10,11 +10,63 @@ function getAiClient(): GoogleGenAI {
     apiKey,
     httpOptions: {
       apiVersion: 'v1beta',
+      retryOptions: {
+        attempts: 1,
+      },
       headers: {
         'User-Agent': 'aistudio-build',
       },
     },
   });
+}
+
+function isNonRetryableClientError(err: unknown): boolean {
+  const status = (err as { status?: number; code?: number })?.status ??
+    (err as { status?: number; code?: number })?.code;
+  if (typeof status === 'number' && [400, 401, 403, 404].includes(status)) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b(400|401|403|404)\b/.test(msg);
+}
+
+async function runWithRetry<T>(
+  operation: (signal: AbortSignal) => Promise<T>,
+  maxRetries = 2,
+  backoffMs: number[] = [1000, 2000],
+  maxTotalMs = 40_000
+): Promise<T> {
+  const startedAt = Date.now();
+  let lastError: unknown;
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const elapsedMs = Date.now() - startedAt;
+    const remainingMs = maxTotalMs - elapsedMs;
+    if (remainingMs <= 0) {
+      break;
+    }
+
+    try {
+      return await operation(AbortSignal.timeout(remainingMs));
+    } catch (err) {
+      lastError = err;
+      const elapsedAfter = Date.now() - startedAt;
+      if (
+        attempt >= maxRetries ||
+        elapsedAfter >= maxTotalMs ||
+        isNonRetryableClientError(err)
+      ) {
+        break;
+      }
+      const delayMs = backoffMs[attempt] ?? backoffMs[backoffMs.length - 1];
+      if (elapsedAfter + delayMs >= maxTotalMs) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+
+  throw lastError;
 }
 
 const BEAT_TIMES = [
@@ -278,24 +330,27 @@ STRICT RULES:
 5. Use only the character names listed above as "speaker".
 6. No real celebrities, copyrighted movie characters, or brand logos. Keep it clean and relatable.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            beats: {
-              type: Type.ARRAY,
-              items: BEAT_SCHEMA,
+    const response = await runWithRetry((abortSignal) =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          abortSignal,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              beats: {
+                type: Type.ARRAY,
+                items: BEAT_SCHEMA,
+              },
             },
+            required: ['beats'],
           },
-          required: ['beats'],
         },
-      },
-    });
+      })
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim());
     if (!Array.isArray(parsed.beats) || parsed.beats.length !== 4) {
@@ -406,15 +461,18 @@ REQUIREMENTS:
 3. Keep the English word count of this beat around ${targetBeatWords} words so the total film stays between 60 and 70 words.
 4. Include the target expressions verbatim in the dialogue lines.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: prompt,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: BEAT_SCHEMA,
-      },
-    });
+    const response = await runWithRetry((abortSignal) =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          abortSignal,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          responseMimeType: 'application/json',
+          responseSchema: BEAT_SCHEMA,
+        },
+      })
+    );
 
     const b = JSON.parse((response.text ?? '{}').trim());
     const lines = Array.isArray(b.lines) ? b.lines : [];
@@ -462,15 +520,18 @@ app.post('/api/storyboard/translate-line', async (req, res) => {
     }
 
     const ai = getAiClient();
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Translate this short-film English dialogue line into natural, casual spoken Korean subtitle text (no quotes, just the Korean subtitle).
+    const response = await runWithRetry((abortSignal) =>
+      ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Translate this short-film English dialogue line into natural, casual spoken Korean subtitle text (no quotes, just the Korean subtitle).
 Speaker: ${speaker || 'Character'}${stageDirection ? ` (${stageDirection})` : ''}
 English line: "${text.trim()}"`,
-      config: {
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+        config: {
+          abortSignal,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        },
+      })
+    );
 
     const koreanText = (response.text ?? '').trim().replace(/^["']|["']$/g, '');
     res.json({ koreanText });

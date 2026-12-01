@@ -43,5 +43,5 @@ vercel --prod
 
 ## Notes
 
-- All `/api/*` requests rewrite to `/api/index` (`maxDuration: 60` seconds).
+- All `/api/*` requests rewrite to `/api/index` (`maxDuration: 300` seconds).
 - Audio synthesis runs per beat (`/api/tts/beat`) and per line (`/api/tts/line`) to keep each serverless response well below Vercel's 4.5 MB payload limit.

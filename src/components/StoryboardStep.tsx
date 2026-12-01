@@ -24,6 +24,7 @@ import {
   getStoryboardWordCount,
   highlightExpressionsInText,
 } from '../utils/expressionUtils';
+import { parseJsonResponse } from '../utils/apiResponse';
 
 interface StoryboardStepProps {
   beats: StoryboardBeat[];
@@ -106,7 +107,10 @@ export const StoryboardStep: React.FC<StoryboardStepProps> = ({
           stageDirection: line.stageDirection,
         }),
       });
-      const data = await res.json();
+      const data = await parseJsonResponse<{
+        koreanText?: string;
+        error?: string;
+      }>(res);
       if (!res.ok) {
         throw new Error(data.error || 'Could not re-translate line.');
       }

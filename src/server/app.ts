@@ -336,7 +336,7 @@ STRICT RULES:
         contents: prompt,
         config: {
           abortSignal,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -467,7 +467,7 @@ REQUIREMENTS:
         contents: prompt,
         config: {
           abortSignal,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           responseMimeType: 'application/json',
           responseSchema: BEAT_SCHEMA,
         },
@@ -528,7 +528,7 @@ Speaker: ${speaker || 'Character'}${stageDirection ? ` (${stageDirection})` : ''
 English line: "${text.trim()}"`,
         config: {
           abortSignal,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         },
       })
     );
